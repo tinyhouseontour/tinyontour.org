@@ -35,13 +35,21 @@
 
     .hero-img {
       position: absolute;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-      object-position: center;
-      /* Remove the filter line below if you want the full image unobscured */
+      top: 0; left: 0;
+      /* natural size — JS controls transform */
+      max-width: none;
+      width: auto; height: auto;
       filter: brightness(0.75);
+      cursor: grab;
+      user-select: none;
+      -webkit-user-drag: none;
+      will-change: transform;
+      transform-origin: 0 0;
+    }
+
+    .hero-img.dragging {
+      cursor: grabbing;
+      filter: brightness(0.65);
     }
 
     .hero-overlay {
@@ -158,7 +166,31 @@
       padding: 0.3em 0.85em;
     }
 
-    /* ── ANIMATION ── */
+    .drag-hint {
+      position: absolute;
+      bottom: 1.25rem;
+      right: clamp(1.5rem, 6vw, 5rem);
+      display: flex;
+      align-items: center;
+      gap: 0.45rem;
+      font-size: 0.7rem;
+      font-weight: 300;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: rgba(245, 240, 232, 0.5);
+      pointer-events: none;
+      animation: fadeUp 1.6s 1s ease both, fadeOut 1s 4s ease forwards;
+    }
+
+    .drag-hint svg {
+      width: 14px;
+      height: 14px;
+      opacity: 0.6;
+    }
+
+    @keyframes fadeOut {
+      to { opacity: 0; }
+    }
     @keyframes fadeUp {
       from { opacity: 0; transform: translateY(24px); }
       to   { opacity: 1; transform: translateY(0); }
@@ -183,6 +215,13 @@
   <section class="hero">
     <img class="hero-img" src="hero.jpg" alt="Tiny House on Tour" />
     <div class="hero-overlay"></div>
+    <div class="drag-hint">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M5 9l-3 3 3 3M9 5l3-3 3 3M15 19l-3 3-3-3M19 9l3 3-3 3M12 12v.01"/>
+        <path d="M3 12h18M12 3v18" opacity="0.4"/>
+      </svg>
+      drag · pinch to zoom · double-tap to reset
+    </div>
     <div class="hero-content">
       <p class="site-label">tinyhouseontour.org</p>
       <h1 class="hero-title">Tiny House<br><em>on Tour</em></h1>
@@ -191,6 +230,7 @@
   </section>
 
   <!-- ABOUT -->
+
   <section class="about">
     <div class="about-inner">
       <h2 class="about-heading">About Us</h2>
@@ -207,6 +247,159 @@
     <p>© 2025 Tiny House on Tour &mdash; Hannah &amp; Bradley</p>
     <span class="status-pill">New site coming soon</span>
   </footer>
+
+<script>
+(function () {
+  const img  = document.querySelector('.hero-img');
+  const hero = document.querySelector('.hero');
+
+  // State: translate (tx,ty) and scale
+  let tx = 0, ty = 0, scale = 1;
+  let minScale = 1; // set once image loads
+  let dragging = false;
+  let lastX, lastY;
+
+  const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
+
+  /* ── Compute the "contain" scale so image fills the hero box ── */
+  function fitScale() {
+    const hw = hero.clientWidth, hh = hero.clientHeight;
+    const iw = img.naturalWidth,  ih = img.naturalHeight;
+    if (!iw || !ih) return 1;
+    return Math.max(hw / iw, hh / ih);
+  }
+
+  /* ── Keep tx/ty so image never shows background ── */
+  function clampTranslate() {
+    const hw = hero.clientWidth, hh = hero.clientHeight;
+    const iw = img.naturalWidth * scale, ih = img.naturalHeight * scale;
+    // If image smaller than hero in a dimension, centre it
+    const maxTx = iw > hw ? 0 : (hw - iw) / 2;
+    const minTx = iw > hw ? hw - iw : (hw - iw) / 2;
+    const maxTy = ih > hh ? 0 : (hh - ih) / 2;
+    const minTy = ih > hh ? hh - ih : (hh - ih) / 2;
+    tx = clamp(tx, minTx, maxTx);
+    ty = clamp(ty, minTy, maxTy);
+  }
+
+  function apply() {
+    img.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
+  }
+
+  /* ── Zoom towards a point (px, py) in hero-local coords ── */
+  function zoomAt(px, py, factor) {
+    const newScale = clamp(scale * factor, minScale, minScale * 8);
+    const actualFactor = newScale / scale;
+    tx = px - actualFactor * (px - tx);
+    ty = py - actualFactor * (py - ty);
+    scale = newScale;
+    clampTranslate();
+    apply();
+  }
+
+  /* ── Initialise once image natural size is known ── */
+  function init() {
+    minScale = fitScale();
+    scale = minScale;
+    // Centre the image
+    const hw = hero.clientWidth, hh = hero.clientHeight;
+    tx = (hw - img.naturalWidth  * scale) / 2;
+    ty = (hh - img.naturalHeight * scale) / 2;
+    apply();
+  }
+
+  if (img.complete && img.naturalWidth) {
+    init();
+  } else {
+    img.addEventListener('load', init);
+  }
+
+  window.addEventListener('resize', () => {
+    minScale = fitScale();
+    if (scale < minScale) scale = minScale;
+    clampTranslate();
+    apply();
+  });
+
+  /* ── MOUSE drag ── */
+  hero.addEventListener('mousedown', e => {
+    dragging = true; lastX = e.clientX; lastY = e.clientY;
+    img.classList.add('dragging');
+    e.preventDefault();
+  });
+  window.addEventListener('mousemove', e => {
+    if (!dragging) return;
+    tx += e.clientX - lastX;
+    ty += e.clientY - lastY;
+    lastX = e.clientX; lastY = e.clientY;
+    clampTranslate(); apply();
+  });
+  window.addEventListener('mouseup', () => { dragging = false; img.classList.remove('dragging'); });
+
+  /* ── MOUSE wheel zoom ── */
+  hero.addEventListener('wheel', e => {
+    e.preventDefault();
+    const rect = hero.getBoundingClientRect();
+    const px = e.clientX - rect.left;
+    const py = e.clientY - rect.top;
+    zoomAt(px, py, e.deltaY < 0 ? 1.12 : 1 / 1.12);
+  }, { passive: false });
+
+  /* ── TOUCH: single-finger pan + two-finger pinch/zoom ── */
+  let lastTouches = [];
+
+  function midpoint(t1, t2) {
+    return { x: (t1.clientX + t2.clientX) / 2, y: (t1.clientY + t2.clientY) / 2 };
+  }
+  function dist(t1, t2) {
+    return Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+  }
+
+  hero.addEventListener('touchstart', e => {
+    lastTouches = Array.from(e.touches);
+    dragging = true;
+  }, { passive: true });
+
+  hero.addEventListener('touchmove', e => {
+    e.preventDefault();
+    const touches = Array.from(e.touches);
+
+    if (touches.length === 1 && lastTouches.length === 1) {
+      // Pan
+      tx += touches[0].clientX - lastTouches[0].clientX;
+      ty += touches[0].clientY - lastTouches[0].clientY;
+      clampTranslate(); apply();
+
+    } else if (touches.length === 2 && lastTouches.length >= 2) {
+      // Pinch-zoom
+      const prevDist = dist(lastTouches[0], lastTouches[1]);
+      const newDist  = dist(touches[0], touches[1]);
+      const factor   = newDist / prevDist;
+      const mid      = midpoint(touches[0], touches[1]);
+      const rect     = hero.getBoundingClientRect();
+      zoomAt(mid.x - rect.left, mid.y - rect.top, factor);
+    }
+
+    lastTouches = touches;
+  }, { passive: false });
+
+  hero.addEventListener('touchend', e => {
+    lastTouches = Array.from(e.touches);
+    if (lastTouches.length === 0) dragging = false;
+  });
+
+  /* ── Double-tap / double-click to reset ── */
+  let lastTap = 0;
+  hero.addEventListener('touchend', e => {
+    if (e.changedTouches.length !== 1) return;
+    const now = Date.now();
+    if (now - lastTap < 300) init();
+    lastTap = now;
+  });
+  hero.addEventListener('dblclick', init);
+
+})();
+</script>
 
 </body>
 </html>
